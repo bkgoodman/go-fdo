@@ -16,6 +16,9 @@ const (
 
 	// Registered Credentials
 	CredentialTypeSSHPublicKey = 5 // SSHPublicKey structure
+
+	// Provisioned Credentials (owner → device): a public key the device installs for an account
+	CredentialTypeAuthorizedKey = 6 // AuthorizedKeyCredential structure
 )
 
 // CredentialTypeNames maps credential type IDs to human-readable names
@@ -26,6 +29,7 @@ var CredentialTypeNames = map[int]string{
 	CredentialTypeX509Cert:           "x509_cert",
 	CredentialTypeServerGeneratedKey: "server_generated_key",
 	CredentialTypeSSHPublicKey:       "ssh_public_key",
+	CredentialTypeAuthorizedKey:      "authorized_key",
 }
 
 // IsValidCredentialType checks if a credential type ID is valid
@@ -42,4 +46,5 @@ var CredentialTypeFlow = map[int]string{
 	CredentialTypeX509Cert:           "enrolled",
 	CredentialTypeServerGeneratedKey: "enrolled",
 	CredentialTypeSSHPublicKey:       "registered",
+	CredentialTypeAuthorizedKey:      "provisioned",
 }
