@@ -232,6 +232,19 @@ func (p *PayloadOwner) SetLastEstimatedDuration(seconds uint64) {
 	}
 }
 
+// SetLastExpectedHash pins the content hash (generic key 8) of the most
+// recently added payload. For inline delivery this replaces the hash the owner
+// would otherwise compute over the whole payload when it sends payload-begin,
+// so a caller that already knows the hash (e.g. computed once when the
+// artifact was cached) avoids reading and hashing a large payload inside the
+// request. The device still verifies the received bytes against it.
+func (p *PayloadOwner) SetLastExpectedHash(hashAlg string, hash []byte) {
+	if len(p.payloads) > 0 {
+		p.payloads[len(p.payloads)-1].ExpectedHash = hash
+		p.payloads[len(p.payloads)-1].HashAlg = hashAlg
+	}
+}
+
 // Transition implements serviceinfo.OwnerModule.
 func (p *PayloadOwner) Transition(active bool) error {
 	if !active {
