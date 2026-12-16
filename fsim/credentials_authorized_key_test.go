@@ -12,7 +12,7 @@ import (
 const testAuthKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIECb1b7JjbIThvin1gum8LH5ctWoCCKGuUsyAQoa3ko3 operator@laptop"
 
 func TestAuthorizedKeyCredentialRoundTrip(t *testing.T) {
-	in := AuthorizedKeyCredential{PublicKey: testAuthKey, Username: "operator", Role: AccountRoleAdmin, CreateAccount: true, Comment: "ops"}
+	in := AuthorizedKeyCredential{PublicKey: testAuthKey, Username: "operator", Role: AccountRoleAdmin, CreateAccount: true, Comment: "ops", AdminReauth: true}
 	data, err := in.Marshal()
 	if err != nil {
 		t.Fatal(err)
@@ -22,10 +22,15 @@ func TestAuthorizedKeyCredentialRoundTrip(t *testing.T) {
 		t.Fatalf("round trip: %+v err=%v", out, err)
 	}
 	// Optional fields are omitted on the wire.
-	min, _ := AuthorizedKeyCredential{PublicKey: testAuthKey, Username: "bob", Role: AccountRoleGuest}.Marshal()
-	var m map[string]any
-	if err := cbor.Unmarshal(min, &m); err != nil || len(m) != 3 {
-		t.Fatalf("minimal map: %v err=%v", m, err)
+	minimal, _ := AuthorizedKeyCredential{PublicKey: testAuthKey, Username: "bob", Role: AccountRoleGuest}.Marshal()
+	var m map[int]any
+	if err := cbor.Unmarshal(minimal, &m); err != nil || len(m) != 3 || m[-1] != testAuthKey || m[-2] != "bob" || m[-3] != "guest" {
+		t.Fatalf("minimal map (integer keys -1..-3): %v err=%v", m, err)
+	}
+	// First-draft text keys are still accepted when parsing.
+	legacy, _ := cbor.Marshal(map[string]any{"public_key": testAuthKey, "username": "bob", "role": "user", "create_account": true})
+	if a, err := ParseAuthorizedKeyCredential(legacy); err != nil || a.Username != "bob" || !a.CreateAccount || a.Role != "user" {
+		t.Fatalf("legacy text keys: %+v %v", a, err)
 	}
 	if CredentialTypeNames[CredentialTypeAuthorizedKey] != "authorized_key" || CredentialTypeFlow[CredentialTypeAuthorizedKey] != "provisioned" {
 		t.Fatal("type 6 not registered as provisioned authorized_key")
@@ -60,6 +65,8 @@ func TestAuthorizedKeyCredentialRejects(t *testing.T) {
 		"missing username": map[string]any{"public_key": testAuthKey, "role": "admin"},
 		"role not text":    map[string]any{"public_key": testAuthKey, "username": "u", "role": 1},
 		"create not bool":  map[string]any{"public_key": testAuthKey, "username": "u", "role": "user", "create_account": "yes"},
+		"int: no role":     map[int]any{-1: testAuthKey, -2: "u"},
+		"int: reauth text": map[int]any{-1: testAuthKey, -2: "u", -3: "admin", -6: "yes"},
 	} {
 		b, _ := cbor.Marshal(raw)
 		if _, err := ParseAuthorizedKeyCredential(b); err == nil {

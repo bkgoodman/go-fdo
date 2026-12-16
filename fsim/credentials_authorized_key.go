@@ -30,6 +30,7 @@ type AuthorizedKeyCredential struct {
 	Role          string // AccountRoleAdmin, AccountRoleUser or AccountRoleGuest
 	CreateAccount bool   // create the account if it does not exist
 	Comment       string
+	AdminReauth   bool // role admin only: using admin rights requires re-authentication (password)
 }
 
 // Validate checks the fields a device must be able to rely on before applying the credential.
@@ -54,61 +55,104 @@ func (a AuthorizedKeyCredential) Validate() error {
 	return nil
 }
 
-// Marshal encodes the credential as the CBOR map AuthorizedKeyCredential (text keys).
+// CBOR map keys of AuthorizedKeyCredential.
+const (
+	akPublicKey     = -1
+	akUsername      = -2
+	akRole          = -3
+	akCreateAccount = -4
+	akComment       = -5
+	akAdminReauth   = -6
+)
+
+// legacyAuthorizedKeyNames are the text keys of the first draft (accepted when parsing only).
+var legacyAuthorizedKeyNames = map[string]int{
+	"public_key": akPublicKey, "username": akUsername, "role": akRole,
+	"create_account": akCreateAccount, "comment": akComment, "admin_reauth": akAdminReauth,
+}
+
+// Marshal encodes the credential as the CBOR map AuthorizedKeyCredential (integer keys).
 func (a AuthorizedKeyCredential) Marshal() ([]byte, error) {
 	if err := a.Validate(); err != nil {
 		return nil, err
 	}
-	m := map[string]any{"public_key": a.PublicKey, "username": a.Username, "role": a.Role}
+	m := map[int]any{akPublicKey: a.PublicKey, akUsername: a.Username, akRole: a.Role}
 	if a.CreateAccount {
-		m["create_account"] = true
+		m[akCreateAccount] = true
 	}
 	if a.Comment != "" {
-		m["comment"] = a.Comment
+		m[akComment] = a.Comment
+	}
+	if a.AdminReauth {
+		m[akAdminReauth] = true
 	}
 	return cbor.Marshal(m)
 }
 
-// ParseAuthorizedKeyCredential decodes and validates authorized_key credential data.
+// ParseAuthorizedKeyCredential decodes and validates authorized_key credential data. Maps with
+// integer keys (the specified form) and, for devices talking to first-draft owners, text keys
+// are accepted.
 func ParseAuthorizedKeyCredential(data []byte) (AuthorizedKeyCredential, error) {
-	var m map[string]any
-	if err := cbor.Unmarshal(data, &m); err != nil {
-		return AuthorizedKeyCredential{}, fmt.Errorf("authorized_key: not a CBOR map: %w", err)
+	m := map[int]any{}
+	var im map[int]any
+	if err := cbor.Unmarshal(data, &im); err == nil {
+		m = im
+	} else {
+		var sm map[string]any
+		if err2 := cbor.Unmarshal(data, &sm); err2 != nil {
+			return AuthorizedKeyCredential{}, fmt.Errorf("authorized_key: not a CBOR map: %w", err)
+		}
+		for k, v := range sm {
+			if ik, ok := legacyAuthorizedKeyNames[k]; ok {
+				m[ik] = v
+			}
+		}
 	}
-	str := func(k string, required bool) (string, error) {
+	names := map[int]string{akPublicKey: "public_key", akUsername: "username", akRole: "role", akComment: "comment"}
+	str := func(k int, required bool) (string, error) {
 		v, ok := m[k]
 		if !ok {
 			if required {
-				return "", fmt.Errorf("authorized_key: missing %s", k)
+				return "", fmt.Errorf("authorized_key: missing %s", names[k])
 			}
 			return "", nil
 		}
 		s, ok := v.(string)
 		if !ok {
-			return "", fmt.Errorf("authorized_key: %s is not a text string", k)
+			return "", fmt.Errorf("authorized_key: %s is not a text string", names[k])
 		}
 		return s, nil
 	}
-	var a AuthorizedKeyCredential
-	var err error
-	if a.PublicKey, err = str("public_key", true); err != nil {
-		return a, err
-	}
-	if a.Username, err = str("username", true); err != nil {
-		return a, err
-	}
-	if a.Role, err = str("role", true); err != nil {
-		return a, err
-	}
-	if a.Comment, err = str("comment", false); err != nil {
-		return a, err
-	}
-	if v, ok := m["create_account"]; ok {
+	flag := func(k int, name string) (bool, error) {
+		v, ok := m[k]
+		if !ok {
+			return false, nil
+		}
 		b, ok := v.(bool)
 		if !ok {
-			return a, errors.New("authorized_key: create_account is not a bool")
+			return false, fmt.Errorf("authorized_key: %s is not a bool", name)
 		}
-		a.CreateAccount = b
+		return b, nil
+	}
+	var a AuthorizedKeyCredential
+	var err error
+	if a.PublicKey, err = str(akPublicKey, true); err != nil {
+		return a, err
+	}
+	if a.Username, err = str(akUsername, true); err != nil {
+		return a, err
+	}
+	if a.Role, err = str(akRole, true); err != nil {
+		return a, err
+	}
+	if a.Comment, err = str(akComment, false); err != nil {
+		return a, err
+	}
+	if a.CreateAccount, err = flag(akCreateAccount, "create_account"); err != nil {
+		return a, err
+	}
+	if a.AdminReauth, err = flag(akAdminReauth, "admin_reauth"); err != nil {
+		return a, err
 	}
 	return a, a.Validate()
 }
