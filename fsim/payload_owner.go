@@ -43,6 +43,9 @@ type PayloadOwner struct {
 	// owner declines every offered log with AckReasonDiagnosticsNotRequested.
 	LogHandler PayloadLogHandler
 
+	// StatusHandler receives the device's payload-status reports (no reply). If nil they are logged.
+	StatusHandler PayloadStatusHandler
+
 	// Signer, if set, wraps every payload-begin in a COSE_Sign1 (artifact
 	// authority) with content type PayloadContentTypeBegin and external AAD
 	// cose.AADPayloadProvision. It must be the Owner key or a Delegate whose
@@ -232,6 +235,19 @@ func (p *PayloadOwner) SetLastEstimatedDuration(seconds uint64) {
 	}
 }
 
+// SetLastExpectedHash pins the content hash (generic key 8) of the most
+// recently added payload. For inline delivery this replaces the hash the owner
+// would otherwise compute over the whole payload when it sends payload-begin,
+// so a caller that already knows the hash (e.g. computed once when the
+// artifact was cached) avoids reading and hashing a large payload inside the
+// request. The device still verifies the received bytes against it.
+func (p *PayloadOwner) SetLastExpectedHash(hashAlg string, hash []byte) {
+	if len(p.payloads) > 0 {
+		p.payloads[len(p.payloads)-1].ExpectedHash = hash
+		p.payloads[len(p.payloads)-1].HashAlg = hashAlg
+	}
+}
+
 // Transition implements serviceinfo.OwnerModule.
 func (p *PayloadOwner) Transition(active bool) error {
 	if !active {
@@ -261,7 +277,7 @@ func (p *PayloadOwner) produceInfo(ctx context.Context, producer *serviceinfo.Pr
 	// logs: a device may then send standalone diagnostics. Returning here
 	// also satisfies "MUST NOT conclude the FSIM before processing the
 	// device's response to activation": the next call happens after it.
-	if !p.sentActive && (len(p.payloads) > 0 || p.LogHandler != nil) {
+	if !p.sentActive && (len(p.payloads) > 0 || p.LogHandler != nil || p.StatusHandler != nil) {
 		if err := producer.WriteChunk("active", []byte{0xf5}); err != nil { // 0xf5 is CBOR true
 			return false, false, fmt.Errorf("error sending active message: %w", err)
 		}
@@ -519,6 +535,9 @@ func (p *PayloadOwner) receive(ctx context.Context, key string, messageBody io.R
 	// payload-log-* is not confused with the outbound payload transfer.
 	if strings.HasPrefix(key, "payload-log-") {
 		return p.receiveLog(ctx, key, messageBody)
+	}
+	if key == "payload-status" {
+		return p.receiveStatus(ctx, messageBody)
 	}
 
 	switch key {

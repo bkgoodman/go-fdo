@@ -12,13 +12,20 @@ import (
 	"log/slog"
 	"mime/multipart"
 	"net/http"
+	"net/textproto"
 	"strconv"
 	"time"
 
+	fdo "github.com/fido-device-onboard/go-fdo"
 	"github.com/fido-device-onboard/go-fdo/cbor"
 )
 
-// PushError represents an HTTP error from a voucher push attempt.
+// VoucherMIMEType is the MIME type of a .fdoov voucher file (Voucher Transfer spec).
+const VoucherMIMEType = "application/x-fdo-voucher"
+
+// PushError represents an HTTP error from a voucher push attempt. A
+// VoucherStore used by HTTPPushReceiver may also return it from Save to reject
+// a voucher with a specific status (e.g. 403 not ours, 409 duplicate).
 // It carries the status code and optional Retry-After duration so
 // callers can classify transient vs permanent failures.
 type PushError struct {
@@ -93,12 +100,16 @@ func (s *HTTPPushSender) Push(ctx context.Context, dest PushDestination, data *V
 	body := &bytes.Buffer{}
 	writer := multipart.NewWriter(body)
 
+	// The Voucher Transfer spec requires PEM-wrapped vouchers for interchange.
 	filename := data.GUID + ".fdoov"
-	part, err := writer.CreateFormFile("voucher", filename)
+	hdr := make(textproto.MIMEHeader)
+	hdr.Set("Content-Disposition", fmt.Sprintf(`form-data; name="voucher"; filename="%s"`, filename))
+	hdr.Set("Content-Type", VoucherMIMEType)
+	part, err := writer.CreatePart(hdr)
 	if err != nil {
 		return fmt.Errorf("failed to create multipart part: %w", err)
 	}
-	if _, err := part.Write(raw); err != nil {
+	if _, err := part.Write(fdo.FormatVoucherCBORToPEM(raw)); err != nil {
 		return fmt.Errorf("failed to write voucher data: %w", err)
 	}
 

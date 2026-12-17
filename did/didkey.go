@@ -186,3 +186,50 @@ func validateECPoint(c elliptic.Curve, x, y *big.Int) error {
 	_, err := ecdhCurve.NewPublicKey(uncompressed)
 	return err
 }
+
+// FormatDIDKey encodes a P-256 or P-384 public key as a did:key URI (the
+// inverse of ParseDIDKey): did:key:z<base58btc(multicodec + compressed point)>.
+func FormatDIDKey(pub crypto.PublicKey) (string, error) {
+	ec, ok := pub.(*ecdsa.PublicKey)
+	if !ok {
+		return "", fmt.Errorf("did:key: unsupported key type %T (P-256 or P-384 only)", pub)
+	}
+	var prefix []byte
+	switch ec.Curve {
+	case elliptic.P256():
+		prefix = []byte{0x80, 0x24}
+	case elliptic.P384():
+		prefix = []byte{0x81, 0x24}
+	default:
+		return "", fmt.Errorf("did:key: unsupported curve %s", ec.Curve.Params().Name)
+	}
+	size := (ec.Curve.Params().BitSize + 7) / 8
+	point := make([]byte, 1+size)
+	point[0] = 0x02
+	if ec.Y.Bit(0) == 1 {
+		point[0] = 0x03
+	}
+	ec.X.FillBytes(point[1:])
+	return "did:key:z" + encodeBase58BTC(append(prefix, point...)), nil
+}
+
+// encodeBase58BTC encodes bytes as base58-btc (Bitcoin alphabet).
+func encodeBase58BTC(b []byte) string {
+	n := new(big.Int).SetBytes(b)
+	base, mod := big.NewInt(58), new(big.Int)
+	var out []byte
+	for n.Sign() > 0 {
+		n.DivMod(n, base, mod)
+		out = append(out, base58BTCAlphabet[mod.Int64()])
+	}
+	for _, c := range b {
+		if c != 0 {
+			break
+		}
+		out = append(out, '1')
+	}
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
+	}
+	return string(out)
+}

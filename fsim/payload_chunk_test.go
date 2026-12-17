@@ -4,7 +4,9 @@
 package fsim
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"testing"
 
 	"github.com/fido-device-onboard/go-fdo/serviceinfo"
@@ -137,5 +139,45 @@ func TestPayloadOwnerDefaultChunkSizeIsNotHardcoded(t *testing.T) {
 	expectedMTU := int(serviceinfo.DefaultMTU) - 3 - payloadChunkOverhead
 	if got != expectedMTU {
 		t.Errorf("chunk size = %d, want %d (MTU-based)", got, expectedMTU)
+	}
+}
+
+// TestPayloadOwnerPinnedExpectedHash verifies that a hash pinned with
+// SetLastExpectedHash is sent in payload-begin as is (no hash computed over the
+// content), and that without one the owner computes the SHA-256 of the data.
+func TestPayloadOwnerPinnedExpectedHash(t *testing.T) {
+	data := []byte("inline payload content")
+	sum := sha256.Sum256(data)
+	pinned := bytes.Repeat([]byte{0xab}, 32) // deliberately not the content hash
+
+	for _, tt := range []struct {
+		name string
+		pin  []byte
+		want []byte
+	}{
+		{"pinned", pinned, pinned},
+		{"computed", nil, sum[:]},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			owner := &PayloadOwner{}
+			owner.AddPayloadWithAck("application/octet-stream", "p.bin", data, nil)
+			if tt.pin != nil {
+				owner.SetLastExpectedHash("sha256", tt.pin)
+			}
+			ctx := context.Background()
+			if _, _, err := owner.ProduceInfo(ctx, serviceinfo.NewProducer("fdo.payload", serviceinfo.DefaultMTU)); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := owner.ProduceInfo(ctx, serviceinfo.NewProducer("fdo.payload", serviceinfo.DefaultMTU)); err != nil {
+				t.Fatal(err)
+			}
+			if owner.currentSender == nil {
+				t.Fatal("currentSender is nil after payload-begin")
+			}
+			bf := owner.currentSender.BeginFields
+			if bf.HashAlg != "sha256" || !bytes.Equal(bf.ExpectedHash, tt.want) {
+				t.Errorf("payload-begin hash = %s %x, want sha256 %x", bf.HashAlg, bf.ExpectedHash, tt.want)
+			}
+		})
 	}
 }

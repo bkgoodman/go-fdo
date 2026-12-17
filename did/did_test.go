@@ -863,3 +863,33 @@ func TestExportPrivateKeyPEM_NilKey(t *testing.T) {
 		t.Fatal("expected error for nil private key")
 	}
 }
+
+func TestFormatDIDKey(t *testing.T) {
+	for _, c := range []elliptic.Curve{elliptic.P256(), elliptic.P384()} {
+		for i := 0; i < 20; i++ { // both y parities
+			key, err := ecdsa.GenerateKey(c, rand.Reader)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := did.FormatDIDKey(&key.PublicKey)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := ecPublicKeyToDIDKey(t, &key.PublicKey); got != want {
+				t.Fatalf("%s: FormatDIDKey %q, want %q", c.Params().Name, got, want)
+			}
+			pub, err := did.ParseDIDKey(got)
+			if err != nil || !key.PublicKey.Equal(pub) {
+				t.Fatalf("%s: round trip failed: %v", c.Params().Name, err)
+			}
+		}
+	}
+	rk, _ := rsa.GenerateKey(rand.Reader, 2048)
+	if _, err := did.FormatDIDKey(&rk.PublicKey); err == nil {
+		t.Error("RSA key: expected error")
+	}
+	k521, _ := ecdsa.GenerateKey(elliptic.P521(), rand.Reader)
+	if _, err := did.FormatDIDKey(&k521.PublicKey); err == nil {
+		t.Error("P-521 key: expected error")
+	}
+}
