@@ -4,8 +4,11 @@
 package transfer
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -25,7 +28,9 @@ type PushReceiverAuth func(r *http.Request) bool
 
 // HTTPPushReceiver implements PushReceiver as an HTTP handler.
 type HTTPPushReceiver struct {
-	// Store persists received vouchers.
+	// Store persists received vouchers. Save may reject a voucher with a
+	// *PushError; its StatusCode (e.g. 403, 409) and Body are returned to the
+	// sender instead of 500.
 	Store VoucherStore
 
 	// Authenticate validates incoming requests. If nil, all requests are accepted.
@@ -72,7 +77,13 @@ func (h *HTTPPushReceiver) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Decode the voucher
+	// Decode the voucher: PEM "OWNERSHIP VOUCHER" (required by the Voucher
+	// Transfer spec) or raw CBOR (allowed by mutual agreement).
+	raw, err = voucherCBOR(raw)
+	if err != nil {
+		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid voucher format: " + err.Error()})
+		return
+	}
 	var ov fdo.Voucher
 	if err := cbor.Unmarshal(raw, &ov); err != nil {
 		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid voucher format: " + err.Error()})
@@ -93,6 +104,12 @@ func (h *HTTPPushReceiver) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	storagePath, err := h.Store.Save(ctx, data)
 	if err != nil {
+		var rej *PushError
+		if errors.As(err, &rej) && rej.StatusCode != 0 {
+			slog.Warn("push receiver: voucher rejected", "guid", guid, "status", rej.StatusCode, "error", rej.Body)
+			h.writeJSON(w, rej.StatusCode, map[string]string{"error": rej.Body})
+			return
+		}
 		slog.Error("push receiver: failed to store voucher", "guid", guid, "error", err)
 		h.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to store voucher"})
 		return
@@ -118,4 +135,21 @@ func (h *HTTPPushReceiver) writeJSON(w http.ResponseWriter, status int, v interf
 	if err := json.NewEncoder(w).Encode(v); err != nil {
 		http.Error(w, fmt.Sprintf("failed to encode response: %v", err), http.StatusInternalServerError)
 	}
+}
+
+// voucherCBOR returns the voucher CBOR from a pushed file: the content of a
+// PEM "OWNERSHIP VOUCHER" block, or the bytes unchanged if not PEM.
+func voucherCBOR(data []byte) ([]byte, error) {
+	trimmed := bytes.TrimSpace(data)
+	if !bytes.HasPrefix(trimmed, []byte("-----BEGIN ")) {
+		return data, nil
+	}
+	block, _ := pem.Decode(trimmed)
+	if block == nil {
+		return nil, fmt.Errorf("malformed PEM")
+	}
+	if block.Type != "OWNERSHIP VOUCHER" {
+		return nil, fmt.Errorf("unexpected PEM block type %q (want OWNERSHIP VOUCHER)", block.Type)
+	}
+	return block.Bytes, nil
 }
