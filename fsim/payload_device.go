@@ -198,6 +198,12 @@ type Payload struct {
 	// answered with payload-result [1, ...]. No handler is needed.
 	ReportOnly bool
 
+	// StatusReports are sent, in order, as payload-status messages (no reply) once the owner
+	// activates the module (chunking-strategy.md "Status Reports").
+	StatusReports []StatusReport
+	statusIdx     int
+	active        bool
+
 	// payload-begin is authorization-gated (chunking-strategy.md
 	// "Authorization of Begin Messages"): it is accepted signed by the Owner
 	// or a PERM.7 Delegate, or unsigned from a TO2 peer that holds
@@ -240,6 +246,7 @@ var _ serviceinfo.DeviceModule = (*Payload)(nil)
 
 // Transition implements serviceinfo.DeviceModule.
 func (p *Payload) Transition(active bool) error {
+	p.active = active
 	if !active {
 		p.reset()
 	}
@@ -338,6 +345,9 @@ func (p *Payload) checkDeliveryMode(begin chunking.BeginMessage) error {
 // start a standalone log after the owner's messages have been handled,
 // including right after the owner activates the module.
 func (p *Payload) Yield(ctx context.Context, respond func(string) io.Writer, yield func()) error {
+	if err := p.sendStatusReports(respond); err != nil {
+		return err
+	}
 	return p.maybeStartStandalone(ctx, respond)
 }
 
