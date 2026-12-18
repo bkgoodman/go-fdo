@@ -13,6 +13,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -891,5 +892,44 @@ func TestFormatDIDKey(t *testing.T) {
 	k521, _ := ecdsa.GenerateKey(elliptic.P521(), rand.Reader)
 	if _, err := did.FormatDIDKey(&k521.PublicKey); err == nil {
 		t.Error("P-521 key: expected error")
+	}
+}
+
+func TestDocument_Name(t *testing.T) {
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	doc, err := did.NewDocument("did:web:example.com", key.Public(), "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := doc.JSON()
+	if strings.Contains(string(data), "fido-device-onboarding") || doc.Name() != "" {
+		t.Errorf("no name set, but got %q / %s", doc.Name(), data)
+	}
+	doc.SetName("Acme Machines")
+	data, _ = doc.JSON()
+	if !strings.Contains(string(data), `"fido-device-onboarding": {`) || !strings.Contains(string(data), `"name": "Acme Machines"`) {
+		t.Errorf("name not in JSON: %s", data)
+	}
+
+	// Served and resolved: the resolver returns the name; a document without
+	// one (or with unknown extension members) still resolves.
+	for _, name := range []string{"Acme Machines", ""} {
+		mux := http.NewServeMux()
+		ts := httptest.NewServer(mux)
+		u, _ := url.Parse(ts.URL)
+		uri := "did:web:" + strings.ReplaceAll(u.Host, ":", "%3A")
+		d, _ := did.NewDocument(uri, key.Public(), "", "")
+		d.SetName(name)
+		raw, _ := d.JSON()
+		raw = []byte(strings.Replace(string(raw), `"name": "Acme Machines"`, `"name": "Acme Machines", "supportedFormats": ["x"]`, 1))
+		mux.HandleFunc("/.well-known/did.json", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(raw) })
+		res, err := (&did.Resolver{HTTPClient: ts.Client(), InsecureHTTP: true}).Resolve(context.Background(), uri)
+		ts.Close()
+		if err != nil {
+			t.Fatalf("resolve %s: %v", uri, err)
+		}
+		if res.Name != name {
+			t.Errorf("resolved name = %q, want %q", res.Name, name)
+		}
 	}
 }

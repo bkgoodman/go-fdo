@@ -42,6 +42,7 @@ resolver := did.NewResolver()
 result, err := resolver.Resolve(ctx, "did:web:example.com")
 // result.PublicKey            → crypto.PublicKey
 // result.VoucherRecipientURL → "https://example.com/api/v1/vouchers"
+// result.Name                → "Acme Machines" (fido-device-onboarding.name, "" if absent)
 ```
 
 ### Export Keys
@@ -68,6 +69,9 @@ The generated DID Document follows the W3C DID Core specification with:
 - **`verificationMethod`** — Single `JsonWebKey2020` entry with the owner's public key
 - **`authentication`** / **`assertionMethod`** — References to the verification method
 - **`service`** — Optional `FDOVoucherRecipient` entry with the voucher push endpoint URL
+- **`fido-device-onboarding`** — Optional `name`: the publisher's display name, set with
+  `doc.SetName("Acme Machines")`; enrolling services use it to pre-fill the name of a
+  trusted manufacturer. Display only, never used for trust.
 
 ## Testing
 

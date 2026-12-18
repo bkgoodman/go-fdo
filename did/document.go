@@ -27,6 +27,32 @@ type Document struct {
 	Authentication     []string             `json:"authentication,omitempty"`
 	AssertionMethod    []string             `json:"assertionMethod,omitempty"`
 	Service            []Service            `json:"service,omitempty"`
+	FDO                *FDOExtension        `json:"fido-device-onboarding,omitempty"`
+}
+
+// FDOExtension is the informational fido-device-onboarding block of a DID
+// Document (FDO Voucher Transfer).
+type FDOExtension struct {
+	// Name is the publisher's optional, self-asserted display name, e.g. a
+	// manufacturer's organization name. For display only, never for trust.
+	Name string `json:"name,omitempty"`
+}
+
+// SetName sets the display name (fido-device-onboarding.name); empty removes it.
+func (d *Document) SetName(name string) {
+	if name == "" {
+		d.FDO = nil
+		return
+	}
+	d.FDO = &FDOExtension{Name: name}
+}
+
+// Name returns the display name (fido-device-onboarding.name), or "".
+func (d *Document) Name() string {
+	if d == nil || d.FDO == nil {
+		return ""
+	}
+	return d.FDO.Name
 }
 
 // VerificationMethod is a public key entry in a DID Document.

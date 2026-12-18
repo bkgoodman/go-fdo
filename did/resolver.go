@@ -27,6 +27,8 @@ type ResolveResult struct {
 	PublicKey crypto.PublicKey
 	// VoucherRecipientURL is the FDOVoucherRecipient service endpoint, if present.
 	VoucherRecipientURL string
+	// Name is the display name from the DID Document (fido-device-onboarding.name), if any.
+	Name string
 	// Document is the full DID Document, if available.
 	Document *Document
 }
@@ -149,6 +151,7 @@ func (r *Resolver) extractFromDocument(doc *Document) (*ResolveResult, error) {
 
 	result := &ResolveResult{
 		PublicKey: pub,
+		Name:      doc.Name(),
 		Document:  doc,
 	}
 
