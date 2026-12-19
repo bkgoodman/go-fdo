@@ -18,11 +18,18 @@ import (
 	_ "github.com/ncruces/go-sqlite3/vfs/xts" // Encryption VFS
 )
 
-// Open creates or opens a SQLite database file using a single non-pooled
-// connection. If a password is specified, then the xts VFS will be used
-// with a text key.
+// busyTimeoutMS is how long a statement waits for a database lock (SQLite busy_timeout).
+const busyTimeoutMS = 10000
+
+// Open creates or opens a SQLite database file. If a password is specified,
+// then the xts VFS will be used with a text key.
+//
+// Every connection waits up to busyTimeoutMS for a lock held by another
+// connection or process instead of failing at once with "database is
+// locked". Passing any _pragma disables the driver's default busy timeout,
+// so it is set explicitly.
 func Open(filename, password string) (*DB, error) {
-	query := "?_pragma=foreign_keys(on)"
+	query := fmt.Sprintf("?_pragma=foreign_keys(on)&_pragma=busy_timeout(%d)", busyTimeoutMS)
 	if password != "" {
 		query += fmt.Sprintf("&vfs=xts&_pragma=textkey(%q)&_pragma=temp_store(memory)", password)
 	}

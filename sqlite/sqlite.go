@@ -212,24 +212,30 @@ const sessionIDSize = 16
 // NewToken initializes state for a given protocol and return the
 // associated token.
 func (db *DB) NewToken(ctx context.Context, protocol protocol.Protocol) (string, error) {
-	// Acquire HMAC secret
-	secret, err := db.loadOrStoreSecret(ctx)
-	if err != nil {
-		return "", fmt.Errorf("error loading or storing HMAC secret: %w", err)
-	}
+	var secret, id []byte
+	if err := retryBusy(ctx, func() error {
+		// Acquire HMAC secret
+		var err error
+		if secret, err = db.loadOrStoreSecretOnce(ctx); err != nil {
+			return fmt.Errorf("error loading or storing HMAC secret: %w", err)
+		}
 
-	// Generate new session ID
-	id := make([]byte, sessionIDSize)
-	if _, err := rand.Read(id); err != nil {
+		// Generate new session ID
+		id = make([]byte, sessionIDSize)
+		if _, err := rand.Read(id); err != nil {
+			return err
+		}
+
+		// Store session ID
+		if err := insert(db.debugCtx(ctx), db.db, "sessions", map[string]any{
+			"id":       id,
+			"protocol": int(protocol),
+		}, nil); err != nil {
+			return fmt.Errorf("error storing new session: %w", err)
+		}
+		return nil
+	}); err != nil {
 		return "", err
-	}
-
-	// Store session ID
-	if err := db.insert(ctx, "sessions", map[string]any{
-		"id":       id,
-		"protocol": int(protocol),
-	}, nil); err != nil {
-		return "", fmt.Errorf("error storing new session: %w", err)
 	}
 
 	// MAC and encode
@@ -238,18 +244,39 @@ func (db *DB) NewToken(ctx context.Context, protocol protocol.Protocol) (string,
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(id)), nil
 }
 
-func (db *DB) loadOrStoreSecret(ctx context.Context) ([]byte, error) {
-	// Insert (or ignore) a new HMAC secret
-	secret := make([]byte, 64)
-	if _, err := rand.Read(secret); err != nil {
-		return nil, err
+func (db *DB) loadOrStoreSecret(ctx context.Context) (secret []byte, err error) {
+	err = retryBusy(ctx, func() error {
+		secret, err = db.loadOrStoreSecretOnce(ctx)
+		return err
+	})
+	return secret, err
+}
+
+// loadOrStoreSecretOnce reads the HMAC secret and creates it on first use. Every request
+// calls this (sessionID), so it only reads once the secret exists: a write per request made
+// concurrent TO2 sessions fail with "database is locked" as soon as two overlapped.
+func (db *DB) loadOrStoreSecretOnce(ctx context.Context) ([]byte, error) {
+	ctx = db.debugCtx(ctx)
+	where := map[string]any{"type": "hmac"}
+	var secret []byte
+	err := query(ctx, db.db, "secrets", []string{"secret"}, where, &secret)
+	if err == nil {
+		return secret, nil
 	}
-	if err := db.insertOrIgnore(ctx, "secrets", map[string]any{"type": "hmac", "secret": secret}); err != nil {
-		return nil, fmt.Errorf("error writing hmac secret: %w", err)
+	if !errors.Is(err, fdo.ErrNotFound) {
+		return nil, fmt.Errorf("error reading hmac secret: %w", err)
 	}
 
-	// Read secret
-	if err := db.query(ctx, "secrets", []string{"secret"}, map[string]any{"type": "hmac"}, &secret); err != nil {
+	// First use: insert (or ignore, if another connection won the race) a new secret, then
+	// read whichever one was stored.
+	fresh := make([]byte, 64)
+	if _, err := rand.Read(fresh); err != nil {
+		return nil, err
+	}
+	if err := insert(ctx, db.db, "secrets", map[string]any{"type": "hmac", "secret": fresh}, []string{}); err != nil {
+		return nil, fmt.Errorf("error writing hmac secret: %w", err)
+	}
+	if err := query(ctx, db.db, "secrets", []string{"secret"}, where, &secret); err != nil {
 		return nil, fmt.Errorf("error reading hmac secret: %w", err)
 	}
 	return secret, nil
@@ -328,8 +355,10 @@ func (db *DB) InvalidateToken(ctx context.Context) error {
 
 	query := `DELETE FROM sessions WHERE id = ?`
 	debug(ctx, "sqlite: %s\n%x", query, sessID)
-	_, err := db.db.ExecContext(ctx, query, sessID)
-	return err
+	return retryBusy(ctx, func() error {
+		_, err := db.db.ExecContext(ctx, query, sessID)
+		return err
+	})
 }
 
 func (db *DB) sessionID(ctx context.Context) ([]byte, bool) {
@@ -362,20 +391,27 @@ func (db *DB) sessionID(ctx context.Context) ([]byte, bool) {
 	return id, true
 }
 
+// The methods below run one statement each, so retrying the statement retries the whole
+// operation. Multi-statement sequences use the plain functions inside one retryBusy.
+
 func (db *DB) insert(ctx context.Context, table string, kvs map[string]any, upsertOnConflict []string) error {
-	return insert(db.debugCtx(ctx), db.db, table, kvs, upsertOnConflict)
+	return retryBusy(ctx, func() error { return insert(db.debugCtx(ctx), db.db, table, kvs, upsertOnConflict) })
 }
 
 func (db *DB) insertOrIgnore(ctx context.Context, table string, kvs map[string]any) error {
-	return insert(db.debugCtx(ctx), db.db, table, kvs, []string{})
+	return retryBusy(ctx, func() error { return insert(db.debugCtx(ctx), db.db, table, kvs, []string{}) })
 }
 
 func (db *DB) update(ctx context.Context, table string, kvs, where map[string]any) error {
-	return update(db.debugCtx(ctx), db.db, table, kvs, where)
+	return retryBusy(ctx, func() error { return update(db.debugCtx(ctx), db.db, table, kvs, where) })
 }
 
 func (db *DB) query(ctx context.Context, table string, columns []string, where map[string]any, into ...any) error {
-	return query(db.debugCtx(ctx), db.db, table, columns, where, into...)
+	return retryBusy(ctx, func() error { return query(db.debugCtx(ctx), db.db, table, columns, where, into...) })
+}
+
+func (db *DB) remove(ctx context.Context, table string, where, returning map[string]any) error {
+	return retryBusy(ctx, func() error { return remove(db.debugCtx(ctx), db.db, table, where, returning) })
 }
 
 // Allows using *sql.DB or *sql.Tx
@@ -905,8 +941,7 @@ func (db *DB) ReplaceVoucher(ctx context.Context, guid protocol.GUID, ov *fdo.Vo
 	if err := db.AddVoucher(ctx, ov); err != nil {
 		return err
 	}
-	removeErr := remove(db.debugCtx(ctx), db.db, "vouchers",
-		map[string]any{"guid": guid[:]}, nil)
+	removeErr := db.remove(ctx, "vouchers", map[string]any{"guid": guid[:]}, nil)
 	if removeErr == nil {
 		return nil
 	}
@@ -918,7 +953,7 @@ func (db *DB) ReplaceVoucher(ctx context.Context, guid protocol.GUID, ov *fdo.Vo
 		ctx, cancel = context.WithTimeout(context.Background(), 100*time.Millisecond)
 		defer cancel()
 	}
-	if err := remove(db.debugCtx(ctx), db.db, "vouchers", map[string]any{"guid": ov.Header.Val.GUID[:]}, nil); err != nil {
+	if err := db.remove(ctx, "vouchers", map[string]any{"guid": ov.Header.Val.GUID[:]}, nil); err != nil {
 		// NOTE: This results in an invalid state. See note above.
 		debug(db.debugCtx(ctx), "error removing replacement voucher after failed original voucher removal: %v", err)
 	}
@@ -929,7 +964,7 @@ func (db *DB) ReplaceVoucher(ctx context.Context, guid protocol.GUID, ov *fdo.Vo
 // deleting it or marking it as removed, and returns it for extension.
 func (db *DB) RemoveVoucher(ctx context.Context, guid protocol.GUID) (*fdo.Voucher, error) {
 	var data []byte
-	if err := remove(db.debugCtx(ctx), db.db, "vouchers",
+	if err := db.remove(ctx, "vouchers",
 		map[string]any{"guid": guid[:]}, map[string]any{"cbor": &data}); err != nil {
 		return nil, err
 	}
