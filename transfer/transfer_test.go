@@ -210,6 +210,8 @@ func TestPushEndToEnd(t *testing.T) {
 			SerialNumber: "SN-12345",
 			ModelNumber:  "MODEL-A",
 			DeviceInfo:   "test-device",
+			OrderNumber:  "o0007",
+			Reference:    "PO-4471",
 		},
 		Voucher: ov,
 		Raw:     raw,
@@ -233,6 +235,9 @@ func TestPushEndToEnd(t *testing.T) {
 	}
 	if stored.SerialNumber != "SN-12345" {
 		t.Errorf("stored serial mismatch: got %s, want SN-12345", stored.SerialNumber)
+	}
+	if stored.OrderNumber != "o0007" || stored.Reference != "PO-4471" {
+		t.Errorf("stored order/reference mismatch: got %q/%q, want o0007/PO-4471", stored.OrderNumber, stored.Reference)
 	}
 }
 

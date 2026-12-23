@@ -97,6 +97,8 @@ func (h *HTTPPushReceiver) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			SerialNumber: r.FormValue("serial"),
 			ModelNumber:  r.FormValue("model"),
 			DeviceInfo:   ov.Header.Val.DeviceInfo,
+			OrderNumber:  r.FormValue("order"),
+			Reference:    r.FormValue("reference"),
 		},
 		Voucher: &ov,
 		Raw:     raw,

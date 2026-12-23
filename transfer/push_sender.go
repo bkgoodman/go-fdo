@@ -122,6 +122,12 @@ func (s *HTTPPushSender) Push(ctx context.Context, dest PushDestination, data *V
 	if data.GUID != "" {
 		_ = writer.WriteField("guid", data.GUID)
 	}
+	if data.OrderNumber != "" {
+		_ = writer.WriteField("order", data.OrderNumber)
+	}
+	if data.Reference != "" {
+		_ = writer.WriteField("reference", data.Reference)
+	}
 
 	if err := writer.Close(); err != nil {
 		return fmt.Errorf("failed to close multipart writer: %w", err)

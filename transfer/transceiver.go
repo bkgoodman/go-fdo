@@ -17,6 +17,11 @@ type VoucherInfo struct {
 	ModelNumber  string     `json:"model_number,omitempty"`
 	DeviceInfo   string     `json:"device_info,omitempty"`
 	CreatedAt    *time.Time `json:"created_at,omitempty"`
+	// OrderNumber and Reference are optional sales metadata the sender states with a push
+	// (multipart fields "order" and "reference"): the seller's order number and the purchaser's
+	// reference (e.g. a PO number) given when ordering. Not covered by the voucher signature.
+	OrderNumber string `json:"order_number,omitempty"`
+	Reference   string `json:"reference,omitempty"`
 }
 
 // VoucherData contains a voucher and its metadata for transfer.

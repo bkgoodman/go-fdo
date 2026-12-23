@@ -52,7 +52,7 @@ The package provides unified interfaces for both push and pull voucher transfer:
 
 ### Push Model
 
-- **`PushSender`** — Sends vouchers via HTTP multipart upload (`HTTPPushSender`). The `voucher` part is PEM (`-----BEGIN OWNERSHIP VOUCHER-----`, MIME `application/x-fdo-voucher`), as the Voucher Transfer spec requires.
+- **`PushSender`** — Sends vouchers via HTTP multipart upload (`HTTPPushSender`). The `voucher` part is PEM (`-----BEGIN OWNERSHIP VOUCHER-----`, MIME `application/x-fdo-voucher`), as the Voucher Transfer spec requires. Optional text fields: `serial`, `model`, `guid`, and the sales metadata `order` (the seller's order number) and `reference` (the purchaser's reference, e.g. a PO number) from `VoucherInfo.OrderNumber` / `Reference`; they are the sender's statements, not covered by the voucher signature.
 - **`PushReceiver`** — Receives pushed vouchers via HTTP (`HTTPPushReceiver`). Accepts the PEM form and raw CBOR (mutual agreement); other PEM block types get 400. A `VoucherStore.Save` that returns a `*PushError` sets the response status (e.g. 403, 409) instead of 500.
 
 ### Pull Model
