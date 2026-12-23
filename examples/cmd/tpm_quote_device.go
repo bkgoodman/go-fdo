@@ -20,6 +20,12 @@ import (
 	"github.com/fido-device-onboard/go-fdo/cbor"
 	"github.com/fido-device-onboard/go-fdo/serviceinfo"
 	"github.com/fido-device-onboard/go-fdo/tpm"
+	"github.com/fido-device-onboard/go-fdo/tpm/tpmquote"
+)
+
+type (
+	tpmQuoteChallenge  = tpmquote.Challenge
+	tpmQuoteCredential = tpmquote.Credential
 )
 
 // tpmQuoteDevice is the device side of the fdo.tpm-quote demo: it answers

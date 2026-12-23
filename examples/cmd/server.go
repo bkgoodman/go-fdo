@@ -81,6 +81,8 @@ var (
 	tpmQuoteCA            string
 	tpmQuoteDB            *sqlite.DB // voucher lookup for fdo.tpm-quote (EK in OVEExtraInfo)
 	tpmQuotePCRs          string
+	tpmQuoteBaseline      bool
+	tpmQuoteAudit         bool
 	payloadFile           string
 	payloadMimeType       string
 	bmoFile               string
@@ -157,6 +159,8 @@ func init() {
 	serverFlags.BoolVar(&tpmQuote, "tpm-quote", false, "Use the fdo.tpm-quote demo FSIM: PCR quote bound to the Device Key; EK anchored by the voucher (PT_TPM_EK_CERT in OVEExtraInfo) or -tpm-quote-ca")
 	serverFlags.StringVar(&tpmQuoteCA, "tpm-quote-ca", "", "fdo.tpm-quote: `file` of PEM TPM vendor CA certificates, used when the voucher records no EK (implies -tpm-quote)")
 	serverFlags.StringVar(&tpmQuotePCRs, "tpm-quote-pcrs", "0,1,2,3,4,5,6,7,16", "SHA-256 PCR `list` for fdo.tpm-quote")
+	serverFlags.BoolVar(&tpmQuoteBaseline, "tpm-quote-baseline", false, "fdo.tpm-quote: also compare the quoted PCRs with the voucher's baseline (PT_TPM_QUOTE in OVEExtraInfo)")
+	serverFlags.BoolVar(&tpmQuoteAudit, "tpm-quote-audit", false, "fdo.tpm-quote: report a failed check instead of failing TO2")
 	serverFlags.Var(&sysconfig, "sysconfig", "Use fdo.sysconfig FSIM with `key=value` pairs (flag may be used multiple times)")
 	serverFlags.StringVar(&payloadFile, "payload-file", "", "Use fdo.payload FSIM to send `file` to device")
 	serverFlags.StringVar(&payloadMimeType, "payload-mime", "application/octet-stream", "MIME type for payload file")
@@ -1299,15 +1303,11 @@ func ownerModules(modules []string, guid protocol.GUID) iter.Seq2[string, servic
 					}
 					pcrs = append(pcrs, uint(p))
 				}
-				var voucherEK []byte
+				var ov *fdo.Voucher
 				if tpmQuoteDB != nil {
-					if ov, err := tpmQuoteDB.Voucher(context.Background(), guid); err == nil && len(ov.Entries) > 0 {
-						if x := ov.Entries[0].Payload.Val.Extra; x != nil {
-							voucherEK = x.Val[ptTPMEKCert]
-						}
-					}
+					ov, _ = tpmQuoteDB.Voucher(context.Background(), guid)
 				}
-				owner, err := newTPMQuoteOwner(tpmQuoteCA, pcrs, voucherEK)
+				owner, err := newTPMQuoteOwner(tpmQuoteCA, pcrs, ov, tpmQuoteBaseline, tpmQuoteAudit)
 				if err != nil {
 					log.Fatalf("fdo.tpm-quote: %v", err)
 				}
